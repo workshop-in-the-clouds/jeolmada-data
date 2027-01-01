@@ -3,28 +3,52 @@ name: 내보내기
 on:
   push:
     branches: [main]
+  repository_dispatch: # 관리자 페이지의 '다시 내보내기'
+    types: [again]
   workflow_dispatch:
 permissions:
   contents: read
-  pages: write
-  id-token: write
 concurrency:
   group: pages
   cancel-in-progress: false
 jobs:
-  out:
+  make:
+    name: 검사하고 만들기
     runs-on: ubuntu-24.04
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - name: 검사하고 만들기
-        run: python3 -X utf8 tools/make.py --site site ${{ github.event.before && format('--before {0}', github.event.before) || '' }}
-      - uses: actions/upload-pages-artifact@v4
+        env:
+          PUSHED: ${{ github.event.before }}
+        run: |
+          # 지금 앱에 나가 있는 자료와 견주어, 없어지면 안 되는 번호가 사라졌는지도 본다
+          live=$(curl -sfm 30 "$(cat address.txt)app/1/list.json?$(date +%s)" | python3 -c 'import json, sys; print(json.load(sys.stdin)["commit"])' 2>/dev/null) || live=$PUSHED
+          python3 -X utf8 tools/make.py --site site --before "$live"
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: site
-      - id: deployment
-        uses: actions/deploy-pages@v4
+  out:
+    name: 올리기
+    needs: make
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment: github-pages
+    steps:
+      # 방금 만든 것을 깃허브가 늦게 알아볼 때가 있다 (github.com/actions/deploy-pages/issues/451). 안 되면 기다렸다가 두 번 더 한다
+      - id: first
+        uses: actions/deploy-pages@v5
+        continue-on-error: true
+      - if: steps.first.outcome == 'failure'
+        run: sleep 30
+      - id: second
+        if: steps.first.outcome == 'failure'
+        uses: actions/deploy-pages@v5
+        continue-on-error: true
+      - if: steps.second.outcome == 'failure'
+        run: sleep 90
+      - if: steps.second.outcome == 'failure'
+        uses: actions/deploy-pages@v5

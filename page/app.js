@@ -260,16 +260,17 @@
   }
   function sent() {
     const { out, main: m } = S; if (out && out.commit === m.sha) return h('p.sent.ok', null, `앱에 나가 있는 자료: ${out.number}번째 (${out.day})`);
-    const late = S.sentAt && Date.now() - S.sentAt > 6e5, more = link(`${CONFIG.site}/${CONFIG.owner}/${CONFIG.repo}/actions`, '깃허브에서 보기');
+    const late = S.sentAt && Date.now() - S.sentAt > (CONFIG.late || 6e5), more = link(`${CONFIG.site}/${CONFIG.owner}/${CONFIG.repo}/actions`, '깃허브에서 보기');
     if (S.sentAt && !late) return h('p.sent.busy', null, '내보내는 중이에요. 1~2분 걸려요. 이 페이지를 닫아도 돼요.');
-    return h('p.sent.bad', null, out ? `마지막에 내보낸 자료가 아직 나가지 않았어요. 지금 앱에 나가 있는 것은 ${out.number}번째 (${out.day})예요. ` : '나가 있는 자료를 읽지 못했어요. ', more);
+    return h('p.sent.bad', null, out ? `마지막에 내보낸 자료가 아직 나가지 않았어요. 지금 앱에 나가 있는 것은 ${out.number}번째 (${out.day})예요. ` : '나가 있는 자료를 읽지 못했어요. ', HUB.isOpen && button('다시 내보내기', () => busy(async () => { await HUB.again(); sending(); }), 'quiet'), ' ', more);
   }
+  function sending() { S.sentAt = Date.now(); sessionStorage.sent = `${S.main.sha} ${S.sentAt}`; render(); watch(); }
   const publish = () => { const a = CHANGES.count(S.main.data), b = CHANGES.count(D()); ask({
     title: `바뀐 것 ${S.changes.length}가지를 앱에 내보낼까요?`, body: [h('p', null, numbers(a, b)), h('p', null, '1~2분 뒤부터 앱들이 하루 안에 받아 가요. 내보낸 뒤에도 다시 고쳐서 또 내보낼 수 있어요.')], yes: '내보내기', no: '그만두기',
     onyes: async () => {
       const now = await HUB.branch('draft'); if (now.sha !== S.draft.sha) { await load(); render(); throw new Error('보시는 사이에 초안이 바뀌었어요. 바뀐 내용을 다시 보고 내보내 주세요.'); }
       try { await HUB.move('main', S.draft.sha); } catch (e) { if (e.kind === 'moved') { await load(); render(); throw new Error('나가 있는 자료가 그 사이에 바뀌었어요. 바뀐 내용을 다시 보고 내보내 주세요.'); } throw e; }
-      S.main = { ...S.draft, data: structuredClone(S.draft.data) }; S.notes = []; S.sentAt = Date.now(); sessionStorage.sent = `${S.main.sha} ${S.sentAt}`; recount(); render(); watch();
+      S.main = { ...S.draft, data: structuredClone(S.draft.data) }; S.notes = []; recount(); sending();
     },
   }); };
   const numbers = (a, b) => ['절', '보물', '국보', '사진'].map(k => `${k} ${a[k] === b[k] ? a[k] : `${a[k]} → ${b[k]}`}`.replaceAll(' ', '\u00a0')).join(' · ');

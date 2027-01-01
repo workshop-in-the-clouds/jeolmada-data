@@ -67,6 +67,8 @@ const HUB = (() => {
   /** 갈래의 끝을 옮긴다. 그 사이에 다른 기록이 이어졌으면 깃허브가 거절한다 */
   const move = (name, sha) => call(`/git/refs/heads/${name}`, 'PATCH', { sha, force: false });
   const start = (name, sha) => call('/git/refs', 'POST', { ref: `refs/heads/${name}`, sha });
+  /** 나가 있어야 할 자료를 한 번 더 만들어 올리게 한다. 저장소는 바뀌지 않는다 */
+  const again = () => call('/dispatches', 'POST', { event_type: 'again' });
   const merge = (into, from, message) => call('/merges', 'POST', { base: into, head: from, commit_message: message });
 
   /** 열쇠를 넣는다. 맞지 않으면 버리고 알린다 */
@@ -74,5 +76,5 @@ const HUB = (() => {
     key = value.trim();
     try { const r = await call(''); if (!r.permissions || !r.permissions.push) throw new Trouble('key', '이 저장소를 고칠 수 없는 열쇠예요.'); } catch (e) { key = ''; throw e; }
   }
-  return { Trouble, branch, files, filesAt, blob, text, between, history, save, move, start, merge, open, close: () => { key = ''; }, get isOpen() { return !!key; } };
+  return { Trouble, branch, files, filesAt, blob, text, between, history, save, move, start, merge, again, open, close: () => { key = ''; }, get isOpen() { return !!key; } };
 })();
