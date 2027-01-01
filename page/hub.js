@@ -1,0 +1,78 @@
+'use strict';
+// 깃허브에 있는 자료를 읽고 쓰는 곳.
+// 열쇠는 이 탭이 열려 있는 동안 기억만 하고 어디에도 저장하지 않는다. 깃허브 말고 다른 곳으로는 보내지도 않는다(index.html 의 보안 규칙이 막는다).
+const HUB = (() => {
+  const { api, owner, repo } = CONFIG, base = `${api}/repos/${owner}/${repo}`;
+  let key = '';
+
+  /** 무엇이 안 됐는지. kind: net 인터넷, key 열쇠, limit 횟수, moved 그 사이에 바뀜, none 없음, other */
+  class Trouble extends Error { constructor(kind, text) { super(text); this.kind = kind; } }
+
+  async function call(path, method = 'GET', body) {
+    const headers = { Accept: 'application/vnd.github+json' }; let r;
+    if (key) headers.Authorization = `Bearer ${key}`;
+    if (body) headers['Content-Type'] = 'application/json';
+    try { r = await fetch(base + path, { method, headers, body: body && JSON.stringify(body), cache: 'no-store', credentials: 'omit' }); } catch { throw new Trouble('net', '깃허브에 닿지 못했어요. 인터넷을 확인하고 다시 해 주세요.'); }
+    if (r.ok) return r.status === 204 ? null : r.json();
+    const { message = '' } = await r.json().catch(() => ({}));
+    if (r.status === 401) throw new Trouble('key', '열쇠가 맞지 않거나 기한이 지났어요.');
+    if (r.status === 429 || r.status === 403 && (r.headers.get('x-ratelimit-remaining') === '0' || /rate limit/i.test(message))) throw new Trouble('limit', key ? '깃허브가 잠시 쉬라고 해요. 조금 뒤에 다시 해 주세요.' : '열쇠 없이 볼 수 있는 횟수를 다 썼어요. 한 시간 뒤에 다시 보거나 열쇠를 넣어 주세요.');
+    if (r.status === 403) throw new Trouble('key', '이 열쇠로는 고칠 수 없어요. 열쇠를 만들 때 Contents 를 Read and write 로 골랐는지 봐 주세요.');
+    if (r.status === 404) throw new Trouble('none', '깃허브에서 찾지 못했어요.');
+    if (r.status === 409 || r.status === 422) throw new Trouble('moved', message);
+    throw new Trouble('other', `깃허브가 답하지 못했어요 (${r.status}). 조금 뒤에 다시 해 주세요.`);
+  }
+
+  // ---- 읽기
+  async function branch(name) { const b = await call(`/branches/${name}`); return { sha: b.commit.sha, tree: b.commit.commit.tree.sha }; }
+  /** 폴더에 있는 파일들: 자리 → 내용의 번호 */
+  async function files(tree) {
+    const t = await call(`/git/trees/${tree}?recursive=1`);
+    if (t.truncated) throw new Trouble('other', '파일이 너무 많아서 목록을 다 받지 못했어요.');
+    return Object.fromEntries(t.tree.filter(x => x.type === 'blob').map(x => [x.path, x.sha]));
+  }
+  const kept = new Map();
+  /** 파일 하나의 내용. 같은 번호면 내용도 같으므로 한 번만 받는다 */
+  function blob(sha) {
+    if (!kept.has(sha)) { const got = call(`/git/blobs/${sha}`).then(b => Uint8Array.from(atob(b.content.replace(/\s/g, '')), c => c.charCodeAt(0))); got.catch(() => kept.delete(sha)); kept.set(sha, got); }
+    return kept.get(sha);
+  }
+  // BOM 까지 그대로 읽는다
+  const text = async sha => new TextDecoder('utf-8', { ignoreBOM: true }).decode(await blob(sha));
+  /** 나가 있는 자료(main)에 견준 초안: 앞선 기록들과, 초안에 없는 main 의 기록 수 */
+  async function between(from, to) { const c = await call(`/compare/${from}...${to}`); return { behind: c.behind_by, notes: c.commits.map(note) }; }
+  // 누가 도왔는지 적는 깃허브의 줄은 고친 내용이 아니라서 보여 주지 않는다
+  const note = c => { const [title, ...more] = c.commit.message.split('\n').filter(l => !/^co-authored-by:/i.test(l)); return { sha: c.sha, parent: c.parents.length ? c.parents[0].sha : '', at: c.commit.committer.date, title, text: more.join('\n').trim() }; };
+  const PAGE = CONFIG.page || 60;
+  /** 새것부터 한 쪽씩 */
+  async function history(sha, page = 1) { const all = await call(`/commits?sha=${sha}&per_page=${PAGE}&page=${page}`); return { notes: all.map(note), isMore: all.length === PAGE }; }
+  /** 어느 기록 때의 파일들 */
+  const filesAt = async sha => files((await call(`/git/commits/${sha}`)).tree.sha);
+
+  // ---- 쓰기
+  const base64 = bytes => { let s = ''; for (let i = 0; i < bytes.length; i += 32768) s += String.fromCharCode(...bytes.subarray(i, i + 32768)); return btoa(s); };
+  /** 파일들을 한 번에 담는다. files: 자리 → 글이나 바이트, 지울 것은 null, 이미 있는 내용이면 { sha }. 아직 아무 데도 이어지지 않은 기록이라 move 로 이어야 한다 */
+  async function save(parent, files, message) {
+    const list = [], made = {};
+    for (const [path, data] of Object.entries(files)) {
+      const sha = data === null ? null : data.sha ? data.sha : (await call('/git/blobs', 'POST', { content: base64(typeof data === 'string' ? new TextEncoder().encode(data) : data), encoding: 'base64' })).sha;
+      list.push({ path, mode: '100644', type: 'blob', sha }); made[path] = sha;
+    }
+    const tree = await call('/git/trees', 'POST', { base_tree: parent.tree, tree: list });
+    // 누구나 볼 수 있는 저장소라서 이름과 메일 주소를 적지 않는다
+    const who = { name: '절마다 자료', email: 'noreply@jeolmada.invalid', date: new Date().toISOString().replace(/\.\d+Z$/, 'Z') };
+    const commit = await call('/git/commits', 'POST', { message, tree: tree.sha, parents: [parent.sha], author: who, committer: who });
+    return { sha: commit.sha, tree: tree.sha, made };
+  }
+  /** 갈래의 끝을 옮긴다. 그 사이에 다른 기록이 이어졌으면 깃허브가 거절한다 */
+  const move = (name, sha) => call(`/git/refs/heads/${name}`, 'PATCH', { sha, force: false });
+  const start = (name, sha) => call('/git/refs', 'POST', { ref: `refs/heads/${name}`, sha });
+  const merge = (into, from, message) => call('/merges', 'POST', { base: into, head: from, commit_message: message });
+
+  /** 열쇠를 넣는다. 맞지 않으면 버리고 알린다 */
+  async function open(value) {
+    key = value.trim();
+    try { const r = await call(''); if (!r.permissions || !r.permissions.push) throw new Trouble('key', '이 저장소를 고칠 수 없는 열쇠예요.'); } catch (e) { key = ''; throw e; }
+  }
+  return { Trouble, branch, files, filesAt, blob, text, between, history, save, move, start, merge, open, close: () => { key = ''; }, get isOpen() { return !!key; } };
+})();

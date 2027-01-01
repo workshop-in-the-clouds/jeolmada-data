@@ -1,0 +1,30 @@
+# main 이 바뀌면 자료를 검사하고, 앱이 받을 파일과 관리자 페이지를 만들어 올린다. 잘못된 것이 있으면 멈추고, 나가 있던 자료가 그대로 남는다.
+name: 내보내기
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: false
+jobs:
+  out:
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: 검사하고 만들기
+        run: python3 -X utf8 tools/make.py --site site ${{ github.event.before && format('--before {0}', github.event.before) || '' }}
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: site
+      - id: deployment
+        uses: actions/deploy-pages@v4

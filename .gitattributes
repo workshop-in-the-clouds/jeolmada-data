@@ -1,0 +1,5 @@
+# 어느 컴퓨터에서 받아도 줄 끝이 같게. 표와 사진은 바이트 그대로 둔다
+* text=auto eol=lf
+*.csv -text
+*.json -text
+*.webp binary
