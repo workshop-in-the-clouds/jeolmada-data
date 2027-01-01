@@ -39,7 +39,7 @@
   const treasureStamp = (t, size) => { const x = RULES.thing(t); x.v = +t['그림 번호']; return stamp(THING.of(x), SEAL.hash(t['그림 씨앗'] || t['코드']), size, true); };
 
   // ---- 자료 읽기
-  async function tables(files) { const texts = {}; await Promise.all(RULES.FILES.map(async f => { const sha = files['tables/' + f]; if (!sha) throw new Error(`tables/${f} 파일이 없어요`); texts[f] = await HUB.text(sha); })); return texts; }
+  async function tables(files) { const texts = {}; await Promise.all(RULES.FILES.map(async f => { const path = 'tables/' + f; if (!files[path]) throw new Error(`${path} 파일이 없어요`); texts[f] = await HUB.text(files[path], path); })); return texts; }
   async function side1(name) { const b = await HUB.branch(name), files = await HUB.files(b.tree); return { ...b, files, texts: await tables(files) }; }
   const photoNames = files => Object.keys(files).filter(p => p.startsWith('photos/')).map(p => p.slice(7));
   const problems = (d, files) => [...RULES.check(d, photoNames(files)), ...(S.main ? RULES.compare(S.main.data, d, new Date().getFullYear()) : [])];

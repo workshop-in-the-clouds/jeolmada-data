@@ -42,6 +42,12 @@ def git(*args):
     return r.stdout.decode('utf-8', 'replace').strip() if r.returncode == 0 else None
 
 
+def committed_on():
+    """마지막 커밋의 날, 한국 시각으로. 관리자 페이지에서 담은 것은 세계 표준시로 적혀 있어서 그대로 읽으면 아침에는 하루가 이르다"""
+    at = git('log', '-1', '--format=%ct')
+    return time.strftime('%Y-%m-%d', time.gmtime(int(at) + 9 * 3600)) if at else None
+
+
 def own_repository():
     """이 폴더가 제 저장소인지. 앱의 저장소 안에 그냥 놓여 있을 때는 아니다"""
     top = git('rev-parse', '--show-toplevel')
@@ -67,7 +73,7 @@ FILES = sorted(os.listdir(os.path.join(ROOT, 'tables')))
 
 def run(before):
     """크롬에서 규칙과 그림 코드를 돌려 결과를 받는다"""
-    data = {'files': {n: read('tables', n) for n in FILES}, 'photos': sorted(os.listdir(os.path.join(ROOT, 'photos'))), 'year': int((git('log', '-1', '--format=%cs') or '2026')[:4])}
+    data = {'files': {n: read('tables', n) for n in FILES}, 'photos': sorted(os.listdir(os.path.join(ROOT, 'photos'))), 'year': int((committed_on() or '2026')[:4])}
     code = ''.join(read('drawings', f'{n}.js') + '\n;\n' for n in DRAWINGS) + read('page', 'rules.js') + '\n;\n'
     code = code.replace("'use strict';", '')
     safe = lambda o: json.dumps(o, ensure_ascii=False).replace('</', '<\\/')
@@ -124,7 +130,7 @@ def listing(made, address):
         names[str(t['n'])] = name
     base = address.rstrip('/')
     return {
-        'format': FORMAT, 'number': int(git('rev-list', '--count', 'HEAD') or 0) if ours else 0, 'commit': (git('rev-parse', 'HEAD') if ours else None) or '', 'day': (git('log', '-1', '--format=%cs') if ours else None) or changed_on(),
+        'format': FORMAT, 'number': int(git('rev-list', '--count', 'HEAD') or 0) if ours else 0, 'commit': (git('rev-parse', 'HEAD') if ours else None) or '', 'day': (committed_on() if ours else None) or changed_on(),
         'list': f'{base}/app/{FORMAT}/list.json', 'parts': f'{base}/app/{FORMAT}/', 'photos': f'{base}/photos/', 'shared': shared, 'art': art, 'temples': names, 'past': [t['n'] for t in made['temples'] if t['isPast']],
     }, files
 
@@ -136,12 +142,12 @@ def write(path, data):
 
 
 def make_site(made, out, address):
-    """인터넷에 올릴 폴더: 관리자 페이지, 앱이 받을 조각과 목록, 사진"""
+    """인터넷에 올릴 폴더: 관리자 페이지와 거기서 읽을 표, 앱이 받을 조각과 목록, 사진"""
     if os.path.isdir(out):
         shutil.rmtree(out)
     shutil.copytree(os.path.join(ROOT, 'page'), out)
-    shutil.copytree(os.path.join(ROOT, 'drawings'), os.path.join(out, 'drawings'))
-    shutil.copytree(os.path.join(ROOT, 'photos'), os.path.join(out, 'photos'))
+    for folder in ('tables', 'photos', 'drawings'):
+        shutil.copytree(os.path.join(ROOT, folder), os.path.join(out, folder))
     about, files = listing(made, address)
     for name, data in files.items():
         write(os.path.join(out, 'app', str(FORMAT), name), data)

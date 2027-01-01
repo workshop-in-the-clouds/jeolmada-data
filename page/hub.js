@@ -25,20 +25,27 @@ const HUB = (() => {
 
   // ---- 읽기
   async function branch(name) { const b = await call(`/branches/${name}`); return { sha: b.commit.sha, tree: b.commit.commit.tree.sha }; }
+  // 번호가 같으면 내용도 같으므로 한 번만 받는다
+  const once = (got, id, get) => { if (!got.has(id)) { const p = get(); p.catch(() => got.delete(id)); got.set(id, p); } return got.get(id); };
+  const lists = new Map(), kept = new Map();
   /** 폴더에 있는 파일들: 자리 → 내용의 번호 */
-  async function files(tree) {
+  const files = async tree => ({ ...await once(lists, tree, async () => {
     const t = await call(`/git/trees/${tree}?recursive=1`);
     if (t.truncated) throw new Trouble('other', '파일이 너무 많아서 목록을 다 받지 못했어요.');
     return Object.fromEntries(t.tree.filter(x => x.type === 'blob').map(x => [x.path, x.sha]));
+  }) });
+  /** 이 페이지와 함께 올라가 있는 파일. 내용의 번호를 깃허브처럼 매겨 보아 다르면 쓰지 않는다 */
+  async function beside(path, sha) {
+    try {
+      const r = await fetch(path, { cache: 'no-cache' }); if (!r.ok) return null;
+      const data = new Uint8Array(await r.arrayBuffer()), head = new TextEncoder().encode(`blob ${data.length}\0`), whole = new Uint8Array(head.length + data.length); whole.set(head); whole.set(data, head.length);
+      return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-1', whole)), b => b.toString(16).padStart(2, '0')).join('') === sha ? data : null;
+    } catch { return null; }
   }
-  const kept = new Map();
-  /** 파일 하나의 내용. 같은 번호면 내용도 같으므로 한 번만 받는다 */
-  function blob(sha) {
-    if (!kept.has(sha)) { const got = call(`/git/blobs/${sha}`).then(b => Uint8Array.from(atob(b.content.replace(/\s/g, '')), c => c.charCodeAt(0))); got.catch(() => kept.delete(sha)); kept.set(sha, got); }
-    return kept.get(sha);
-  }
+  /** 파일 하나의 내용. 깃허브는 열쇠가 없으면 한 시간에 60번까지만 답해서, 자리(path)를 알려 주면 이 페이지와 함께 있는 것부터 본다 */
+  const blob = (sha, path) => once(kept, sha, async () => path && await beside(path, sha) || Uint8Array.from(atob((await call(`/git/blobs/${sha}`)).content.replace(/\s/g, '')), c => c.charCodeAt(0)));
   // BOM 까지 그대로 읽는다
-  const text = async sha => new TextDecoder('utf-8', { ignoreBOM: true }).decode(await blob(sha));
+  const text = async (sha, path) => new TextDecoder('utf-8', { ignoreBOM: true }).decode(await blob(sha, path));
   /** 나가 있는 자료(main)에 견준 초안: 앞선 기록들과, 초안에 없는 main 의 기록 수 */
   async function between(from, to) { const c = await call(`/compare/${from}...${to}`); return { behind: c.behind_by, notes: c.commits.map(note) }; }
   // 누가 도왔는지 적는 깃허브의 줄은 고친 내용이 아니라서 보여 주지 않는다
