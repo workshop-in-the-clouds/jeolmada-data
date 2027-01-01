@@ -2,7 +2,7 @@
 // 관리자 페이지의 화면. 자료를 읽는 것은 누구나, 고치는 것은 열쇠가 있을 때만 된다.
 (() => {
   const { allTemples, allTreasures, split } = RULES, $ = id => document.getElementById(id), side = $('side'), main = $('main'), box = $('box');
-  const S = { main: null, draft: null, notes: [], behind: 0, bad: [], changes: [], groups: [], out: null, sentAt: 0, view: { name: 'changes' }, find: '', filter: '모두', isBusy: false };
+  const S = { main: null, draft: null, notes: [], behind: 0, bad: [], changes: [], groups: [], only: '', out: null, sentAt: 0, view: { name: 'changes' }, find: '', filter: '모두', isBusy: false };
 
   // ---- 화면 조각을 만드는 도구. 글은 늘 글로만 넣는다
   function h(tag, attrs, ...kids) {
@@ -43,8 +43,15 @@
   async function side1(name) { const b = await HUB.branch(name), files = await HUB.files(b.tree); return { ...b, files, texts: await tables(files) }; }
   const photoNames = files => Object.keys(files).filter(p => p.startsWith('photos/')).map(p => p.slice(7));
   const problems = (d, files) => [...RULES.check(d, photoNames(files)), ...(S.main ? RULES.compare(S.main.data, d, new Date().getFullYear()) : [])];
+  /** 이 페이지와 함께 올라가 있는 자료. 깃허브에 물을 수 없을 때 앱에 나가 있는 것만이라도 보여 준다 */
+  async function shipped() {
+    const get = async path => { const r = await fetch(path, { cache: 'no-cache' }); if (!r.ok) throw new Error(path); return r; }, { commit } = await (await get('app/1/list.json')).json();
+    const texts = Object.fromEntries(await Promise.all(RULES.FILES.map(async f => [f, new TextDecoder('utf-8', { ignoreBOM: true }).decode(await (await get('tables/' + f)).arrayBuffer())])));
+    return { sha: commit, tree: '', texts, files: Object.fromEntries(RULES.read(texts).photos.map(p => [`photos/${p['사진']}.webp`, 'shipped'])) };
+  }
   async function load() {
-    const [a, b] = await Promise.all([side1('main'), side1('draft').catch(e => e.kind === 'none' ? null : Promise.reject(e))]);
+    let a, b; S.only = '';
+    try { [a, b] = await Promise.all([side1('main'), side1('draft').catch(e => e.kind === 'none' ? null : Promise.reject(e))]); } catch (e) { if (HUB.isOpen) throw e; a = await shipped().catch(() => { throw e; }); S.only = e.message; }
     a.data = RULES.read(a.texts); S.main = a; S.broken = '';
     if (!b) S.draft = { ...a, data: RULES.read(a.texts), isNew: true };
     else { try { b.data = RULES.read(b.texts); } catch (e) { S.broken = e.message; } S.draft = b; }
@@ -276,7 +283,7 @@
   const numbers = (a, b) => ['절', '보물', '국보', '사진'].map(k => `${k} ${a[k] === b[k] ? a[k] : `${a[k]} → ${b[k]}`}`.replaceAll(' ', '\u00a0')).join(' · ');
   function drawChanges() {
     const some = S.changes.length > 0, canSend = HUB.isOpen && some && !S.bad.length && !S.behind;
-    put(main, h('header.top', null, h('div.grow', null, h('h2', null, '바뀐 내용'), h('p', null, S.broken ? '초안에 읽을 수 없는 표가 있어요. 앱에는 전에 내보낸 자료가 그대로 있어요.' : some ? `초안에 담아 둔 것이 ${S.changes.length}가지 있어요. 내보내기 전까지 앱에는 나가지 않아요.` : '초안에 담아 둔 것이 없어요. 앱에 나가 있는 자료와 같아요.')), some && h('button.main.big', { type: 'button', disabled: !canSend, onclick: publish }, '내보내기')),
+    put(main, h('header.top', null, h('div.grow', null, h('h2', null, '바뀐 내용'), h('p', null, S.only ? `앱에 나가 있는 자료만 보여 드려요. ${S.only}` : S.broken ? '초안에 읽을 수 없는 표가 있어요. 앱에는 전에 내보낸 자료가 그대로 있어요.' : some ? `초안에 담아 둔 것이 ${S.changes.length}가지 있어요. 내보내기 전까지 앱에는 나가지 않아요.` : '초안에 담아 둔 것이 없어요. 앱에 나가 있는 자료와 같아요.')), some && h('button.main.big', { type: 'button', disabled: !canSend, onclick: publish }, '내보내기')),
       sent(),
       some && h('p.numbers', null, numbers(CHANGES.count(S.main.data), CHANGES.count(D()))),
       some && !HUB.isOpen && h('p.note', null, '내보내려면 열쇠가 있어야 해요. ', button('열쇠 넣기', askKey, 'quiet')),
