@@ -348,12 +348,12 @@
 
   // ---- 열쇠
   function askKey() {
-    const make = `${CONFIG.site}/settings/personal-access-tokens/new?name=${encodeURIComponent('절마다 자료')}&description=${encodeURIComponent('절마다 자료를 고치는 열쇠')}&target_name=${CONFIG.owner}&expires_in=none&contents=write`;
+    const make = `${CONFIG.site}/settings/personal-access-tokens/new?name=${encodeURIComponent('절마다 자료')}&description=${encodeURIComponent('절마다 자료를 고치는 열쇠')}&target_name=${CONFIG.owner}&expires_in=365&contents=write`; // 조직은 기한이 366일을 넘는 열쇠를 막는다
     const input = h('input', { type: 'password', name: 'password', autocomplete: 'current-password', 'aria-label': '열쇠', placeholder: 'github_pat_…' }), bad = h('p.bad', { role: 'alert' }), ok = h('button.main', { type: 'submit' }, '확인');
     open(h('form', { onsubmit: async e => { e.preventDefault(); if (!input.value.trim()) return input.focus(); ok.disabled = true; bad.textContent = ''; try { await HUB.open(input.value); if (S.main) await load(); input.value = ''; close(); say('이제 고칠 수 있어요.'); if (S.main) render(); else start(); } catch (er) { bad.textContent = er.message; ok.disabled = false; input.select(); } } },
       h('h2', null, '열쇠 넣기'), h('p', null, '열쇠는 이 탭이 열려 있는 동안만 기억하고 저장하지 않아요. 크롬이 비밀번호를 저장할지 물으면 저장해 두세요. 다음부터는 크롬이 채워 줘요.'),
       h('input', { type: 'text', name: 'username', autocomplete: 'username', value: '절마다 자료', readonly: true, class: 'hidden', tabindex: '-1', 'aria-hidden': 'true' }), input, bad,
-      h('details', null, h('summary', null, '열쇠가 없어요'), h('ol', null, h('li', null, link(make, '깃허브의 열쇠 만들기'), '를 열어요. 이름과 기한은 채워져 있어요.'), h('li', null, 'Repository access 에서 Only select repositories 를 누르고 ', h('b', null, CONFIG.repo), ' 하나만 골라요.'), h('li', null, 'Permissions 에 Contents: Read and write 가 있는지 봐요. 다른 것은 더하지 않아요.'), h('li', null, '맨 아래 Generate token 을 누르고, 나온 글을 복사해서 여기에 붙여 넣어요.')), h('p.sub', null, '잃어버리면 같은 곳에서 지우고 새로 만들면 돼요. 자료는 그대로예요.')),
+      h('details', null, h('summary', null, '열쇠가 없어요'), h('ol', null, h('li', null, link(make, '깃허브의 열쇠 만들기'), '를 열어요. 이름과 기한(1년)은 채워져 있어요.'), h('li', null, 'Repository access 에서 Only select repositories 를 누르고 ', h('b', null, CONFIG.repo), ' 하나만 골라요.'), h('li', null, 'Permissions 에 Contents: Read and write 가 있는지 봐요. Metadata 는 깃허브가 저절로 붙인 것이고, 다른 것은 더하지 않아요.'), h('li', null, '맨 아래 Generate token 을 누르고, 나온 글을 복사해서 여기에 붙여 넣어요.')), h('p.sub', null, '열쇠는 1년까지만 쓸 수 있어요. 1년이 지나거나 잃어버리면 같은 방법으로 새로 만들면 돼요. 열쇠가 없는 동안에도 앱과 자료는 그대로예요.')),
       h('footer', null, button('그만두기', close), ok))); input.focus();
   }
 

@@ -15,9 +15,10 @@ const HUB = (() => {
     try { r = await fetch(base + path, { method, headers, body: body && JSON.stringify(body), cache: 'no-store', credentials: 'omit' }); } catch { throw new Trouble('net', '깃허브에 닿지 못했어요. 인터넷을 확인하고 다시 해 주세요.'); }
     if (r.ok) return r.status === 204 ? null : r.json();
     const { message = '' } = await r.json().catch(() => ({}));
-    if (r.status === 401) throw new Trouble('key', '열쇠가 맞지 않거나 기한이 지났어요.');
+    if (r.status === 401) throw new Trouble('key', '열쇠가 맞지 않거나 기한이 지났어요. 기한이 지났으면 새로 만들면 돼요.');
     if (r.status === 429 || r.status === 403 && (r.headers.get('x-ratelimit-remaining') === '0' || /rate limit/i.test(message))) throw new Trouble('limit', key ? '깃허브가 잠시 쉬라고 해요. 조금 뒤에 다시 해 주세요.' : '열쇠 없이 볼 수 있는 횟수를 다 썼어요. 한 시간 뒤에 다시 보거나 열쇠를 넣어 주세요.');
-    if (r.status === 403) throw new Trouble('key', '이 열쇠로는 고칠 수 없어요. 열쇠를 만들 때 Contents 를 Read and write 로 골랐는지 봐 주세요.');
+    if (r.status === 403 && /lifetime/i.test(message)) throw new Trouble('key', '열쇠의 기한이 너무 길어서 깃허브가 막았어요. 기한을 1년으로 해서 새로 만들어 주세요.');
+    if (r.status === 403 || r.status === 404 && method !== 'GET') throw new Trouble('key', `이 열쇠로는 고칠 수 없어요. 열쇠를 만들 때 ${repo} 를 골랐는지, Contents 를 Read and write 로 했는지 봐 주세요.`);
     if (r.status === 404) throw new Trouble('none', '깃허브에서 찾지 못했어요.');
     if (r.status === 409 || r.status === 422) throw new Trouble('moved', message);
     throw new Trouble('other', `깃허브가 답하지 못했어요 (${r.status}). 조금 뒤에 다시 해 주세요.`);
@@ -78,10 +79,10 @@ const HUB = (() => {
   const again = () => call('/dispatches', 'POST', { event_type: 'again' });
   const merge = (into, from, message) => call('/merges', 'POST', { base: into, head: from, commit_message: message });
 
-  /** 열쇠를 넣는다. 맞지 않으면 버리고 알린다 */
+  /** 열쇠를 넣는다. 맞지 않으면 버리고 알린다. 누구나 볼 수 있는 저장소라 읽기는 어느 열쇠로나 되므로, 짧은 글을 하나 보내 보아 고칠 수 있는 열쇠인지 안다. 어디에도 이어지지 않는 글이라 자료는 그대로다 */
   async function open(value) {
-    key = value.trim();
-    try { const r = await call(''); if (!r.permissions || !r.permissions.push) throw new Trouble('key', '이 저장소를 고칠 수 없는 열쇠예요.'); } catch (e) { key = ''; throw e; }
+    const given = value.trim(); if (/[^\x21-\x7e]/.test(given)) throw new Trouble('key', '열쇠에 들어가지 않는 글자가 있어요. 깃허브에서 나온 글을 그대로 붙여 넣어 주세요.');
+    key = given; try { await call('/git/blobs', 'POST', { content: base64(new TextEncoder().encode('절마다')), encoding: 'base64' }); } catch (e) { key = ''; throw e; }
   }
   return { Trouble, branch, files, filesAt, blob, text, between, history, save, move, start, merge, again, open, close: () => { key = ''; }, get isOpen() { return !!key; } };
 })();
