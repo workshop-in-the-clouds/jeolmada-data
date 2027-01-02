@@ -8,13 +8,27 @@ const HUB = (() => {
   /** 무엇이 안 됐는지. kind: net 인터넷, key 열쇠, limit 횟수, moved 그 사이에 바뀜, none 없음, other */
   class Trouble extends Error { constructor(kind, text) { super(text); this.kind = kind; } }
 
+  // 깃허브는 10초 안에 못 끝내는 일은 그만둔다. 그래도 답이 없으면 오다가 사라진 것인데, 그대로 두면 크롬은 45초를 더 기다린다
+  const patience = () => CONFIG.patience || 10000, pause = ms => new Promise(r => setTimeout(r, ms)); let slow = () => { };
+  /** 묻고 답을 끝까지 받는다. 답이 없거나 깃허브가 비틀거리면 두 번 더 묻는다. 여기서 시키는 일은 모두 두 번 해도 한 번 한 것과 같다 */
+  async function ask(path, options) {
+    for (let i = 1; ; i++) {
+      const stop = new AbortController(), cut = () => stop.abort(); let timer = setTimeout(cut, patience() + (options.body || '').length / 30); // 사진은 올리는 데 걸리는 만큼 더
+      try {
+        const r = await fetch(base + path, { ...options, signal: stop.signal }); clearTimeout(timer); timer = setTimeout(cut, patience() * 6);
+        const got = r.status === 204 ? null : await r.json().catch(e => { if (r.ok || stop.signal.aborted) throw e; return null; });
+        if (r.status < 500 || i === 3) return { r, got };
+      } catch { if (i === 3) throw new Trouble('net', '깃허브에 닿지 못했어요. 인터넷을 확인하고 다시 해 주세요.'); } finally { clearTimeout(timer); }
+      slow(); await pause(i * 500);
+    }
+  }
   async function call(path, method = 'GET', body) {
-    const headers = { Accept: 'application/vnd.github+json' }; let r;
+    const headers = { Accept: 'application/vnd.github+json' };
     if (key) headers.Authorization = `Bearer ${key}`;
     if (body) headers['Content-Type'] = 'application/json';
-    try { r = await fetch(base + path, { method, headers, body: body && JSON.stringify(body), cache: 'no-store', credentials: 'omit' }); } catch { throw new Trouble('net', '깃허브에 닿지 못했어요. 인터넷을 확인하고 다시 해 주세요.'); }
-    if (r.ok) return r.status === 204 ? null : r.json();
-    const { message = '' } = await r.json().catch(() => ({}));
+    const { r, got } = await ask(path, { method, headers, body: body && JSON.stringify(body), cache: 'no-store', credentials: 'omit' });
+    if (r.ok) return got;
+    const { message = '' } = got || {};
     if (r.status === 401) throw new Trouble('key', '열쇠가 맞지 않거나 기한이 지났어요. 기한이 지났으면 새로 만들면 돼요.');
     if (r.status === 429 || r.status === 403 && (r.headers.get('x-ratelimit-remaining') === '0' || /rate limit/i.test(message))) throw new Trouble('limit', key ? '깃허브가 잠시 쉬라고 해요. 조금 뒤에 다시 해 주세요.' : '열쇠 없이 볼 수 있는 횟수를 다 썼어요. 한 시간 뒤에 다시 보거나 열쇠를 넣어 주세요.');
     if (r.status === 403 && /lifetime/i.test(message)) throw new Trouble('key', '열쇠의 기한이 너무 길어서 깃허브가 막았어요. 기한을 1년으로 해서 새로 만들어 주세요.');
@@ -38,7 +52,7 @@ const HUB = (() => {
   /** 이 페이지와 함께 올라가 있는 파일. 내용의 번호를 깃허브처럼 매겨 보아 다르면 쓰지 않는다 */
   async function beside(path, sha) {
     try {
-      const r = await fetch(path, { cache: 'no-cache' }); if (!r.ok) return null;
+      const r = await fetch(path, { cache: 'no-cache', signal: AbortSignal.timeout(patience() * 2) }); if (!r.ok) return null;
       const data = new Uint8Array(await r.arrayBuffer()), head = new TextEncoder().encode(`blob ${data.length}\0`), whole = new Uint8Array(head.length + data.length); whole.set(head); whole.set(data, head.length);
       return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-1', whole)), b => b.toString(16).padStart(2, '0')).join('') === sha ? data : null;
     } catch { return null; }
@@ -72,9 +86,17 @@ const HUB = (() => {
     const commit = await call('/git/commits', 'POST', { message, tree: tree.sha, parents: [parent.sha], author: who, committer: who });
     return { sha: commit.sha, tree: tree.sha, made };
   }
+  /** 깃허브는 해 놓고도 안 됐다고 답할 때가 있다. 그러면 갈래의 끝이 정말 그대로인지 보고, 옮겨져 있으면 된 것으로 안다 */
+  async function sure(name, sha, work) {
+    try { await work; } catch (e) {
+      if (e.kind === 'key' || e.kind === 'limit') throw e;
+      for (const ms of e.kind === 'net' ? [0] : [0, 1500]) { await pause(ms); const now = await branch(name).catch(() => null); if (now && now.sha === sha) return; }
+      throw e;
+    }
+  }
   /** 갈래의 끝을 옮긴다. 그 사이에 다른 기록이 이어졌으면 깃허브가 거절한다 */
-  const move = (name, sha) => call(`/git/refs/heads/${name}`, 'PATCH', { sha, force: false });
-  const start = (name, sha) => call('/git/refs', 'POST', { ref: `refs/heads/${name}`, sha });
+  const move = (name, sha) => sure(name, sha, call(`/git/refs/heads/${name}`, 'PATCH', { sha, force: false }));
+  const start = (name, sha) => sure(name, sha, call('/git/refs', 'POST', { ref: `refs/heads/${name}`, sha }));
   /** 나가 있어야 할 자료를 한 번 더 만들어 올리게 한다. 저장소는 바뀌지 않는다 */
   const again = () => call('/dispatches', 'POST', { event_type: 'again' });
   const merge = (into, from, message) => call('/merges', 'POST', { base: into, head: from, commit_message: message });
@@ -84,5 +106,5 @@ const HUB = (() => {
     const given = value.trim(); if (/[^\x21-\x7e]/.test(given)) throw new Trouble('key', '열쇠에 들어가지 않는 글자가 있어요. 깃허브에서 나온 글을 그대로 붙여 넣어 주세요.');
     key = given; try { await call('/git/blobs', 'POST', { content: base64(new TextEncoder().encode('절마다')), encoding: 'base64' }); } catch (e) { key = ''; throw e; }
   }
-  return { Trouble, branch, files, filesAt, blob, text, between, history, save, move, start, merge, again, open, close: () => { key = ''; }, get isOpen() { return !!key; } };
+  return { Trouble, branch, files, filesAt, blob, text, between, history, save, move, start, merge, again, open, close: () => { key = ''; }, get isOpen() { return !!key; }, /** 답이 늦어 다시 물을 때마다 부른다 */ set onslow(f) { slow = f; } };
 })();

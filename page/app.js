@@ -65,7 +65,7 @@
     for (const p of known) if (S.draft.files[p] && S.draft.files[p] !== S.main.files[p]) S.bad.push({ text: `${p.slice(7)}: 사진을 바꿀 때는 새 이름으로 올려 주세요. 앱은 같은 이름의 사진을 다시 받지 않아요` });
   }
   /** 인터넷에 나가 있는 자료가 몇 번째인지. 이 페이지와 같은 곳에 있다 */
-  async function look() { try { const r = await fetch(`app/1/list.json?${Date.now()}`, { cache: 'no-store' }); S.out = r.ok ? await r.json() : null; } catch { S.out = null; } }
+  async function look() { try { const r = await fetch(`app/1/list.json?${Date.now()}`, { cache: 'no-store', signal: AbortSignal.timeout(1e4) }); S.out = r.ok ? await r.json() : null; } catch { S.out = null; } }
   let watching = false;
   async function watch() {
     if (watching) return; watching = true;
@@ -81,7 +81,7 @@
       const used = new Set(d.photos.map(p => `photos/${p['사진']}.webp`)); // 쓰지 않게 된 사진은 파일도 지우고, 되돌린 사진은 전에 있던 파일을 다시 잇는다
       for (const p of Object.keys(S.draft.files)) if (p.startsWith('photos/') && !used.has(p)) all[p] = null;
       for (const p of used) { const old = S.main.files[p] || older[p]; if (!S.draft.files[p] && !all[p] && old) all[p] = { sha: old }; }
-      if (!Object.keys(all).length) throw new Error('바뀐 것이 없어요.');
+      if (!Object.keys(all).length) { if (i) return render(); throw new Error('바뀐 것이 없어요.'); } // 새로 읽은 초안에 이미 들어 있으면 담긴 것이다
       const next = { ...S.draft.files }; for (const [p, v] of Object.entries(all)) if (v === null) delete next[p]; else next[p] = next[p] || 'new';
       const known = new Set(S.bad.map(b => b.text)), bad = problems(d, next).filter(b => !known.has(b.text)); if (bad.length) throw new Error(bad.slice(0, 6).map(b => b.text).join('\n'));
       const made = await HUB.save(S.draft, all, text ? `${title}\n\n${text}` : title);
@@ -96,6 +96,9 @@
   async function busy(work, done) { if (S.isBusy) return; S.isBusy = true; document.body.classList.add('busy'); try { await work(); if (done) say(done); } catch (e) { notice(e); } finally { S.isBusy = false; document.body.classList.remove('busy'); } }
   const notice = e => { console.warn(e); ask({ title: '하지 못했어요', body: [h('p.lines', null, e.message)], yes: '확인' }); };
 
+  // 다시 묻는 동안 멈춘 것이 아니라고 알린다
+  HUB.onslow = () => { const b = box.open && box.querySelector('footer button:disabled'); if (b) b.textContent = '답을 기다리는 중…'; else say('깃허브의 답이 늦어서 다시 묻고 있어요.'); };
+
   // ---- 물어보는 상자와 쓰는 상자
   let dirty = false;
   const close = () => { dirty = false; box.close(); };
@@ -105,7 +108,7 @@
   const leave = () => { const foot = box.querySelector('footer'); if (!dirty) return close(); foot.replaceChildren(h('span.grow', null, '쓰던 것을 버릴까요?'), button('이어 쓰기', () => foot.replaceChildren(...foot.kept)), button('버리기', close, 'red')); };
   function open(...kids) { dirty = false; put(box, kids); if (!box.open) box.showModal(); }
   function ask({ title, body = [], yes, no, onyes, look = 'main' }) {
-    const go = button(yes, async () => { if (!onyes) return close(); go.disabled = true; try { await onyes(); if (box.contains(go)) close(); } catch (e) { go.disabled = false; bad.textContent = e.message; } }, look), bad = h('p.bad');
+    const go = button(yes, async () => { if (!onyes) return close(); go.disabled = true; try { await onyes(); if (box.contains(go)) close(); } catch (e) { go.disabled = false; go.textContent = yes; bad.textContent = e.message; } }, look), bad = h('p.bad');
     open(h('h2', null, title), ...body, bad, h('footer', null, no && button(no, close), go)); go.focus();
   }
 
@@ -350,7 +353,7 @@
   function askKey() {
     const make = `${CONFIG.site}/settings/personal-access-tokens/new?name=${encodeURIComponent('절마다 자료')}&description=${encodeURIComponent('절마다 자료를 고치는 열쇠')}&target_name=${CONFIG.owner}&expires_in=365&contents=write`; // 조직은 기한이 366일을 넘는 열쇠를 막는다
     const input = h('input', { type: 'password', name: 'password', autocomplete: 'current-password', 'aria-label': '열쇠', placeholder: 'github_pat_…' }), bad = h('p.bad', { role: 'alert' }), ok = h('button.main', { type: 'submit' }, '확인');
-    open(h('form', { onsubmit: async e => { e.preventDefault(); if (!input.value.trim()) return input.focus(); ok.disabled = true; bad.textContent = ''; try { await HUB.open(input.value); if (S.main) await load(); input.value = ''; close(); say('이제 고칠 수 있어요.'); if (S.main) render(); else start(); } catch (er) { bad.textContent = er.message; ok.disabled = false; input.select(); } } },
+    open(h('form', { onsubmit: async e => { e.preventDefault(); if (!input.value.trim()) return input.focus(); ok.disabled = true; bad.textContent = ''; try { await HUB.open(input.value); if (S.main) await load(); input.value = ''; close(); say('이제 고칠 수 있어요.'); if (S.main) render(); else start(); } catch (er) { bad.textContent = er.message; ok.disabled = false; ok.textContent = '확인'; input.select(); } } },
       h('h2', null, '열쇠 넣기'), h('p', null, '열쇠는 이 탭이 열려 있는 동안만 기억하고 저장하지 않아요. 크롬이 비밀번호를 저장할지 물으면 저장해 두세요. 다음부터는 크롬이 채워 줘요.'),
       h('input', { type: 'text', name: 'username', autocomplete: 'username', value: '절마다 자료', readonly: true, class: 'hidden', tabindex: '-1', 'aria-hidden': 'true' }), input, bad,
       h('details', null, h('summary', null, '열쇠가 없어요'), h('ol', null, h('li', null, link(make, '깃허브의 열쇠 만들기'), '를 열어요. 이름과 기한(1년)은 채워져 있어요.'), h('li', null, 'Repository access 에서 Only select repositories 를 누르고 ', h('b', null, CONFIG.repo), ' 하나만 골라요.'), h('li', null, 'Permissions 에 Contents: Read and write 가 있는지 봐요. Metadata 는 깃허브가 저절로 붙인 것이고, 다른 것은 더하지 않아요.'), h('li', null, '맨 아래 Generate token 을 누르고, 나온 글을 복사해서 여기에 붙여 넣어요.')), h('p.sub', null, '열쇠는 1년까지만 쓸 수 있어요. 1년이 지나거나 잃어버리면 같은 방법으로 새로 만들면 돼요. 열쇠가 없는 동안에도 앱과 자료는 그대로예요.')),
